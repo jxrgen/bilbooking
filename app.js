@@ -2813,6 +2813,16 @@ function householdEmails(navne) {
   });
   return emails;
 }
+// Husstandens adresse fra medlemslisten (til at adressere regningen).
+// Flere forskellige adresser slås sammen; tom hvis ingen er registreret.
+function householdAddress(navne) {
+  const addrs = [];
+  (navne || []).forEach(n => {
+    const a = (memberByName(n)?.adresse || '').trim();
+    if (a && !addrs.includes(a)) addrs.push(a);
+  });
+  return addrs.join(' / ');
+}
 
 async function loadAdminRegnskab() {
   const content = document.getElementById('ad-regnskab-content');
@@ -2972,7 +2982,11 @@ async function sendHouseholdStatement(index, btn) {
   const periodLabel = cache.periodLabel || 'Alle perioder';
   const club = getSetting('club_name') || 'Delebilsklub';
   const total = hh.kmCost + hh.timeCost;
-  if (!confirm(`Send regnskab for ${hh.label} (${periodLabel}) til:\n${emails.join('\n')}\n\nBeløb i alt: ${fmtKr(total)}?`)) return;
+  // Adressér regningen til husstandens adresse fra medlemslisten; fald tilbage
+  // til husstands-mærkaten, hvis ingen adresse er registreret.
+  const addr = householdAddress(hh.navne);
+  const billTo = addr || hh.label;
+  if (!confirm(`Send regnskab for ${billTo} (${periodLabel}) til:\n${emails.join('\n')}\n\nBeløb i alt: ${fmtKr(total)}?`)) return;
 
   const kr = n => fmtKr(n);
   const fmtDate = s => s ? new Date(s).toLocaleDateString('da-DK', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -3037,7 +3051,7 @@ async function sendHouseholdStatement(index, btn) {
   const html = `
     <div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:680px;color:#111;line-height:1.45">
       <h2 style="margin:0 0 4px">${escHtml(club)} — regnskab</h2>
-      <p style="color:#6b7280;margin:0 0 2px">${escHtml(hh.label)} · ${escHtml(periodLabel)}</p>
+      <p style="color:#6b7280;margin:0 0 2px">${escHtml(billTo)} · ${escHtml(periodLabel)}</p>
       ${multi ? `<p style="color:#6b7280;margin:0 0 8px;font-size:13px">Fælles regnskab for husstanden: ${sortedNames.map(escHtml).join(', ')}.</p>` : ''}
       ${topTotalBlock}
       ${memberSections}
@@ -3049,7 +3063,7 @@ async function sendHouseholdStatement(index, btn) {
       </div>
     </div>`;
 
-  const text = `${club} — regnskab\n${hh.label} · ${periodLabel}\n` +
+  const text = `${club} — regnskab\n${billTo} · ${periodLabel}\n` +
     (multi ? `Fælles for husstanden: ${sortedNames.join(', ')}\n` : '') +
     `\nAT BETALE I ALT: ${fmtKr(total)}  (km ${fmtKr(hh.kmCost)} + tid ${fmtKr(hh.timeCost)}, ${hh.ture} ture, ${hh.km} km)\n` +
     `Specifikation:\n\n` +
@@ -3075,7 +3089,7 @@ async function sendHouseholdStatement(index, btn) {
     });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(payload.error || 'Kunne ikke sende');
-    toast(`Regnskab sendt til ${hh.label} (${emails.length} modtager${emails.length > 1 ? 'e' : ''})`, 'success');
+    toast(`Regnskab sendt til ${billTo} (${emails.length} modtager${emails.length > 1 ? 'e' : ''})`, 'success');
   } catch (err) {
     toast('Fejl: ' + (err.message || 'Kunne ikke sende'), 'error');
   } finally {
