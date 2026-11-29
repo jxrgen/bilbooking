@@ -2849,11 +2849,17 @@ async function loadAdminRegnskab() {
     const durationMins = (d.duration_quarters || 0) * 15;
     const kmCost   = calcKmCost(km, d.cars);
     const timeCost = calcTimeCost(durationMins);
-    if (!members[user]) members[user] = { ture: 0, km: 0, kmCost: 0, timeCost: 0 };
+    if (!members[user]) members[user] = { ture: 0, km: 0, kmCost: 0, timeCost: 0, trips: [] };
     members[user].ture++;
     members[user].km      += km;
     members[user].kmCost   += kmCost;
     members[user].timeCost += timeCost;
+    members[user].trips.push({
+      date: d.bookings?.start_time || d.created_at,
+      carName: d.cars?.name || '',
+      startKm: d.start_km, endKm: d.end_km,
+      km, kmCost, durationMins, timeCost,
+    });
   });
 
   // Grupér brugere i husstande
@@ -2875,7 +2881,10 @@ async function loadAdminRegnskab() {
   hhList.forEach(hh => { totTure += hh.ture; totKm += hh.km; totKmCost += hh.kmCost; totTimeCost += hh.timeCost; });
 
   // Gem data til manuel udsendelse
-  adminRegnskabCache = { households: hhList, periodLabel: document.getElementById('ad-regnskab-period')?.selectedOptions[0]?.textContent || 'Alle perioder' };
+  adminRegnskabCache = {
+    households: hhList,
+    periodLabel: document.getElementById('ad-regnskab-period')?.selectedOptions[0]?.textContent || 'Alle perioder',
+  };
 
   const kr = n => fmtKr(n);
   const memberRow = (user, m) => `<tr>
@@ -2958,39 +2967,87 @@ async function sendHouseholdStatement(index, btn) {
   if (!confirm(`Send regnskab for ${hh.label} (${periodLabel}) til:\n${emails.join('\n')}\n\nBeløb i alt: ${fmtKr(total)}?`)) return;
 
   const kr = n => fmtKr(n);
-  const lineRows = hh.navne.sort((a, b) => a.localeCompare(b, 'da')).map(u => {
+  const fmtDate = s => s ? new Date(s).toLocaleDateString('da-DK', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const sortedNames = hh.navne.slice().sort((a, b) => a.localeCompare(b, 'da'));
+  const multi = sortedNames.length > 1;
+
+  // Detaljeret opgørelse: en tur-for-tur-tabel pr. person med delsummer
+  const memberSections = sortedNames.map(u => {
     const m = hh.perUser[u];
-    return `<tr>
-      <td style="padding:6px 10px;border-bottom:1px solid #e5e7eb">${escHtml(u)}</td>
-      <td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;text-align:right">${m.ture}</td>
-      <td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;text-align:right">${m.km.toLocaleString('da-DK')} km</td>
-      <td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;text-align:right">${kr(m.kmCost + m.timeCost)}</td>
-    </tr>`;
-  }).join('');
-  const html = `
-    <div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:560px">
-      <h2 style="margin:0 0 4px">${escHtml(club)} — regnskab</h2>
-      <p style="color:#6b7280;margin:0 0 16px">${escHtml(hh.label)} · ${escHtml(periodLabel)}</p>
-      <table style="border-collapse:collapse;width:100%;font-size:14px">
-        <thead><tr style="background:#f3f4f6">
-          <th style="padding:6px 10px;text-align:left">Bruger</th>
-          <th style="padding:6px 10px;text-align:right">Ture</th>
-          <th style="padding:6px 10px;text-align:right">Km</th>
-          <th style="padding:6px 10px;text-align:right">Beløb</th>
+    const trips = (m.trips || []).slice().sort((a, b) => new Date(a.date) - new Date(b.date));
+    const tripRows = trips.map(t => `<tr>
+      <td style="padding:5px 8px;border-bottom:1px solid #eee;white-space:nowrap">${fmtDate(t.date)}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid #eee">${escHtml(t.carName)}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right">${(t.km || 0).toLocaleString('da-DK')} km</td>
+      <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right">${kr(t.kmCost)}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right;white-space:nowrap">${fmtDur(t.durationMins)}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right">${kr(t.timeCost)}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right"><strong>${kr(t.kmCost + t.timeCost)}</strong></td>
+    </tr>`).join('');
+    return `
+      ${multi ? `<h3 style="margin:18px 0 6px;font-size:15px">${escHtml(u)}</h3>` : ''}
+      <table style="border-collapse:collapse;width:100%;font-size:13px;margin-bottom:4px">
+        <thead><tr style="background:#f3f4f6;text-align:right">
+          <th style="padding:6px 8px;text-align:left">Dato</th>
+          <th style="padding:6px 8px;text-align:left">Bil</th>
+          <th style="padding:6px 8px;text-align:right">Km kørt</th>
+          <th style="padding:6px 8px;text-align:right">Km-pris</th>
+          <th style="padding:6px 8px;text-align:right">Varighed</th>
+          <th style="padding:6px 8px;text-align:right">Tids-pris</th>
+          <th style="padding:6px 8px;text-align:right">I alt</th>
         </tr></thead>
-        <tbody>${lineRows}</tbody>
-        <tfoot><tr style="background:#f3f4f6;font-weight:700">
-          <td style="padding:8px 10px">I alt</td>
-          <td style="padding:8px 10px;text-align:right">${hh.ture}</td>
-          <td style="padding:8px 10px;text-align:right">${hh.km.toLocaleString('da-DK')} km</td>
-          <td style="padding:8px 10px;text-align:right">${kr(total)}</td>
+        <tbody>${tripRows || `<tr><td colspan="7" style="padding:6px 8px;color:#6b7280">Ingen afleverede ture i perioden</td></tr>`}</tbody>
+        <tfoot><tr style="font-weight:700;background:#fafafa;border-top:2px solid #d1d5db">
+          <td style="padding:7px 8px" colspan="2">${escHtml(u)} i alt (${m.ture} ${m.ture === 1 ? 'tur' : 'ture'})</td>
+          <td style="padding:7px 8px;text-align:right">${m.km.toLocaleString('da-DK')} km</td>
+          <td style="padding:7px 8px;text-align:right">${kr(m.kmCost)}</td>
+          <td></td>
+          <td style="padding:7px 8px;text-align:right">${kr(m.timeCost)}</td>
+          <td style="padding:7px 8px;text-align:right">${kr(m.kmCost + m.timeCost)}</td>
         </tr></tfoot>
-      </table>
-      <p style="color:#6b7280;font-size:12px;margin-top:16px">Beløbet dækker km-pris og tids-pris for husstandens ture i perioden. Spørgsmål rettes til bilklubben.</p>
+      </table>`;
+  }).join('');
+
+  const householdTotalBlock = multi ? `
+    <table style="border-collapse:collapse;width:100%;font-size:14px;margin-top:18px;border-top:3px solid #111">
+      <tr style="font-weight:700">
+        <td style="padding:10px 8px">🏠 Husstanden i alt (${hh.ture} ${hh.ture === 1 ? 'tur' : 'ture'})</td>
+        <td style="padding:10px 8px;text-align:right">${hh.km.toLocaleString('da-DK')} km</td>
+        <td style="padding:10px 8px;text-align:right">Km: ${kr(hh.kmCost)}</td>
+        <td style="padding:10px 8px;text-align:right">Tid: ${kr(hh.timeCost)}</td>
+        <td style="padding:10px 8px;text-align:right;font-size:17px">${kr(total)}</td>
+      </tr>
+    </table>` : `
+    <p style="font-size:17px;font-weight:700;margin:16px 0 0;border-top:3px solid #111;padding-top:12px">At betale: ${kr(total)}</p>`;
+
+  const html = `
+    <div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:680px;color:#111;line-height:1.45">
+      <h2 style="margin:0 0 4px">${escHtml(club)} — regnskab</h2>
+      <p style="color:#6b7280;margin:0 0 2px">${escHtml(hh.label)} · ${escHtml(periodLabel)}</p>
+      ${multi ? `<p style="color:#6b7280;margin:0 0 8px;font-size:13px">Fælles regnskab for husstanden: ${sortedNames.map(escHtml).join(', ')}.</p>` : ''}
+      ${memberSections}
+      ${householdTotalBlock}
+      <div style="color:#6b7280;font-size:12px;margin-top:18px;line-height:1.55">
+        <p style="margin:0 0 6px"><strong>Sådan er beløbet beregnet:</strong> <em>Km-pris</em> dækker de kilometer, du reelt har kørt på hver tur (kilometer, der allerede er talt med på en anden afleveret tur i samme bil, tælles ikke dobbelt). <em>Tids-pris</em> beregnes som hele døgn × døgnpris + resterende timer × timepris.</p>
+        <p style="margin:0"><strong>Gældende priser:</strong> ${priceFootnote()}</p>
+        <p style="margin:6px 0 0">Spørgsmål til regnskabet rettes til bilklubben.</p>
+      </div>
     </div>`;
-  const text = `${club} — regnskab\n${hh.label} · ${periodLabel}\n\n` +
-    hh.navne.map(u => { const m = hh.perUser[u]; return `${u}: ${m.ture} ture, ${m.km} km, ${fmtKr(m.kmCost + m.timeCost)}`; }).join('\n') +
-    `\n\nI alt: ${fmtKr(total)}`;
+
+  const text = `${club} — regnskab\n${hh.label} · ${periodLabel}\n` +
+    (multi ? `Fælles for husstanden: ${sortedNames.join(', ')}\n` : '') + '\n' +
+    sortedNames.map(u => {
+      const m = hh.perUser[u];
+      const lines = (m.trips || []).slice().sort((a, b) => new Date(a.date) - new Date(b.date))
+        .map(t => `  ${fmtDate(t.date)}  ${t.carName}  ${t.km || 0} km (${fmtKr(t.kmCost)})  ${fmtDur(t.durationMins)} (${fmtKr(t.timeCost)})  = ${fmtKr(t.kmCost + t.timeCost)}`)
+        .join('\n');
+      return `${u} — ${m.ture} ture, ${m.km} km, ${fmtKr(m.kmCost + m.timeCost)}\n${lines || '  (ingen afleverede ture)'}`;
+    }).join('\n\n') +
+    `\n\n========================================\n` +
+    `Husstanden i alt: ${hh.ture} ture, ${hh.km} km\n` +
+    `  Km-pris: ${fmtKr(hh.kmCost)}\n  Tids-pris: ${fmtKr(hh.timeCost)}\n  AT BETALE: ${fmtKr(total)}\n\n` +
+    `Km-pris dækker reelt kørte km (ikke dobbelttalt). Tids-pris = hele døgn × døgnpris + resterende timer × timepris.\n` +
+    `Priser: ${priceFootnote()}`;
 
   btn.disabled = true; const prev = btn.textContent; btn.textContent = 'Sender…';
   try {
