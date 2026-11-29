@@ -793,6 +793,7 @@
         <button class="admin-tab active" data-tab="cars">&#128663; Biler</button>
         <button class="admin-tab" data-tab="bookings">&#128197; Bookinger</button>
         <button class="admin-tab" data-tab="deliveries">&#9989; Afleveringer</button>
+        <button class="admin-tab" data-tab="regnskab">&#128176; Regnskab</button>
         <button class="admin-tab" data-tab="log">&#128221; Log</button>
         <button class="admin-tab" data-tab="brugere">👥 Brugere</button>
         <button class="admin-tab" data-tab="charging">🔌 Lader</button>
@@ -892,7 +893,6 @@
             <button id="ad-edit-toggle" class="btn-sm">&#9998; Rediger</button>
             <select id="ad-filter-car"><option value="">Alle biler</option></select>
             <button id="ad-refresh" class="btn-sm">&#8635; Opdater</button>
-            <button id="ad-regnskab-toggle" class="btn-sm btn-primary">&#128202; Komplet regnskab</button>
           </div>
         </div>
         <div id="ad-edit-bar" class="edit-bar hidden">
@@ -910,18 +910,20 @@
             <tbody id="ad-body"></tbody>
           </table>
         </div>
+      </div>
 
-        <!-- Regnskabspanel -->
-        <div id="ad-regnskab-panel" class="regnskab-panel hidden">
-          <div class="regnskab-panel-head">
-            <h2 style="margin:0">📊 Komplet regnskab</h2>
+      <!-- Tab: Regnskab -->
+      <div id="admin-tab-regnskab" class="admin-tab-content hidden">
+        <div class="log-toolbar">
+          <h2>💰 Komplet regnskab</h2>
+          <div class="log-filters">
             <select id="ad-regnskab-period" style="max-width:220px">
               <option value="">Alle perioder</option>
             </select>
             <button id="ad-regnskab-calc" class="btn-primary">Beregn</button>
           </div>
-          <div id="ad-regnskab-content"></div>
         </div>
+        <div id="ad-regnskab-content" style="padding:16px 20px"></div>
       </div>
 
       <!-- Tab: Log -->
@@ -1461,6 +1463,6 @@
 
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="app.js?v=20261129-3"></script>
+  <script src="app.js?v=20261129-4"></script>
 </body>
 </html>

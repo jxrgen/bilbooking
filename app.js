@@ -2743,14 +2743,6 @@ function initAdminFilters() {
     }
   }
 
-  document.getElementById('ad-regnskab-toggle')?.addEventListener('click', () => {
-    const panel = document.getElementById('ad-regnskab-panel');
-    const nowHidden = panel.classList.toggle('hidden');
-    if (!nowHidden) {
-      loadAdminRegnskab();
-      panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  });
   document.getElementById('ad-regnskab-calc')?.addEventListener('click', loadAdminRegnskab);
 }
 
@@ -2862,15 +2854,31 @@ async function loadAdminRegnskab() {
     });
   });
 
-  // Grupér brugere i husstande
+  // Grupér i husstande. En husstand medtages, hvis mindst ét af dens medlemmer
+  // har kørt i perioden — men så vises ALLE husstandens medlemmer (også dem
+  // uden ture, med 0).
   const households = {};
-  Object.entries(members).forEach(([user, m]) => {
+  // Aktive husstands-nøgler = dem der har mindst én bruger med ture
+  Object.keys(members).forEach(user => {
     const key = householdKeyForName(user);
-    if (!households[key]) households[key] = { navne: [], ture: 0, km: 0, kmCost: 0, timeCost: 0, perUser: {} };
-    const hh = households[key];
-    hh.navne.push(user);
-    hh.perUser[user] = m;
-    hh.ture += m.ture; hh.km += m.km; hh.kmCost += m.kmCost; hh.timeCost += m.timeCost;
+    if (!households[key]) households[key] = { key, navne: [], ture: 0, km: 0, kmCost: 0, timeCost: 0, perUser: {} };
+  });
+  Object.values(households).forEach(hh => {
+    const names = new Set();
+    // Alle tildelte medlemmer med denne husstands-nøgle
+    (window.membersCache || []).forEach(mem => {
+      if (householdKeyForName(mem.navn) === hh.key) names.add(mem.navn);
+    });
+    // Brugere der har kørt og mapper til nøglen (inkl. navne uden for medlemslisten)
+    Object.keys(members).forEach(user => {
+      if (householdKeyForName(user) === hh.key) names.add(user);
+    });
+    hh.navne = [...names];
+    hh.navne.forEach(u => {
+      const m = members[u] || { ture: 0, km: 0, kmCost: 0, timeCost: 0, trips: [] };
+      hh.perUser[u] = m;
+      hh.ture += m.ture; hh.km += m.km; hh.kmCost += m.kmCost; hh.timeCost += m.timeCost;
+    });
   });
 
   const hhList = Object.entries(households)
@@ -2982,7 +2990,7 @@ async function sendHouseholdStatement(index, btn) {
       <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right">${kr(t.kmCost)}</td>
       <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right;white-space:nowrap">${fmtDur(t.durationMins)}</td>
       <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right">${kr(t.timeCost)}</td>
-      <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right"><strong>${kr(t.kmCost + t.timeCost)}</strong></td>
+      <td style="padding:5px 8px;border-bottom:1px solid #eee;text-align:right">${kr(t.kmCost + t.timeCost)}</td>
     </tr>`).join('');
     return `
       ${multi ? `<h3 style="margin:18px 0 6px;font-size:15px">${escHtml(u)}</h3>` : ''}
@@ -2997,7 +3005,7 @@ async function sendHouseholdStatement(index, btn) {
           <th style="padding:6px 8px;text-align:right">I alt</th>
         </tr></thead>
         <tbody>${tripRows || `<tr><td colspan="7" style="padding:6px 8px;color:#6b7280">Ingen afleverede ture i perioden</td></tr>`}</tbody>
-        <tfoot><tr style="font-weight:700;background:#fafafa;border-top:2px solid #d1d5db">
+        <tfoot><tr style="background:#fafafa;border-top:2px solid #d1d5db">
           <td style="padding:7px 8px" colspan="2">${escHtml(u)} i alt (${m.ture} ${m.ture === 1 ? 'tur' : 'ture'})</td>
           <td style="padding:7px 8px;text-align:right">${m.km.toLocaleString('da-DK')} km</td>
           <td style="padding:7px 8px;text-align:right">${kr(m.kmCost)}</td>
@@ -3020,11 +3028,18 @@ async function sendHouseholdStatement(index, btn) {
     </table>` : `
     <p style="font-size:17px;font-weight:700;margin:16px 0 0;border-top:3px solid #111;padding-top:12px">At betale: ${kr(total)}</p>`;
 
+  const topTotalBlock = `
+    <div style="margin:12px 0 18px;padding:12px 14px;background:#f3f4f6;border-radius:8px">
+      <div style="font-size:18px;font-weight:700">At betale i alt: ${kr(total)}</div>
+      <div style="color:#6b7280;font-size:12px;margin-top:2px">Km-pris ${kr(hh.kmCost)} + tids-pris ${kr(hh.timeCost)} · ${hh.ture} ${hh.ture === 1 ? 'tur' : 'ture'} · ${hh.km.toLocaleString('da-DK')} km. Se specifikationen nedenfor.</div>
+    </div>`;
+
   const html = `
     <div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:680px;color:#111;line-height:1.45">
       <h2 style="margin:0 0 4px">${escHtml(club)} — regnskab</h2>
       <p style="color:#6b7280;margin:0 0 2px">${escHtml(hh.label)} · ${escHtml(periodLabel)}</p>
       ${multi ? `<p style="color:#6b7280;margin:0 0 8px;font-size:13px">Fælles regnskab for husstanden: ${sortedNames.map(escHtml).join(', ')}.</p>` : ''}
+      ${topTotalBlock}
       ${memberSections}
       ${householdTotalBlock}
       <div style="color:#6b7280;font-size:12px;margin-top:18px;line-height:1.55">
@@ -3035,7 +3050,9 @@ async function sendHouseholdStatement(index, btn) {
     </div>`;
 
   const text = `${club} — regnskab\n${hh.label} · ${periodLabel}\n` +
-    (multi ? `Fælles for husstanden: ${sortedNames.join(', ')}\n` : '') + '\n' +
+    (multi ? `Fælles for husstanden: ${sortedNames.join(', ')}\n` : '') +
+    `\nAT BETALE I ALT: ${fmtKr(total)}  (km ${fmtKr(hh.kmCost)} + tid ${fmtKr(hh.timeCost)}, ${hh.ture} ture, ${hh.km} km)\n` +
+    `Specifikation:\n\n` +
     sortedNames.map(u => {
       const m = hh.perUser[u];
       const lines = (m.trips || []).slice().sort((a, b) => new Date(a.date) - new Date(b.date))
@@ -3262,6 +3279,7 @@ document.querySelectorAll('.admin-tab').forEach(tab => {
     if (tab.dataset.tab === 'log')         loadLog();
     if (tab.dataset.tab === 'bookings')    loadAllBookingsAdmin();
     if (tab.dataset.tab === 'deliveries')  loadAllDeliveriesAdmin();
+    if (tab.dataset.tab === 'regnskab')    loadAdminRegnskab();
     if (tab.dataset.tab === 'charging')    (async () => { await loadChargers(); await loadChargingHistory(); renderChargingTab(); })();
     if (tab.dataset.tab === 'trash')       renderTrash();
     if (tab.dataset.tab === 'brugere')     renderMembers();
