@@ -2045,10 +2045,10 @@ function exportMembers(fmt) {
   if (!members.length) return toast('Ingen brugere at eksportere', 'info');
   if (fmt === 'csv') {
     const rows = members.map(m => [
-      m.navn || '', m.adresse || '', m.bogruppe || '', m.telefon || '',
+      m.navn || '', m.adresse || '', m.bogruppe || '', m.husstand || '', m.telefon || '',
       m.active === false ? 'Nej' : 'Ja', m.pin_code ? 'Ja' : 'Nej',
     ]);
-    downloadCSV(['Navn','Adresse','Bogruppe','Telefon','Aktiv','PIN'], rows, `brugere-${todayStr()}.csv`);
+    downloadCSV(['Navn','Adresse','Bogruppe','Husstand','Telefon','Aktiv','PIN'], rows, `brugere-${todayStr()}.csv`);
   } else {
     // Undlad at eksportere PIN-koder i klartekst
     const safe = members.map(({ pin_code, ...rest }) => ({ ...rest, has_pin: !!pin_code }));
@@ -2396,10 +2396,33 @@ async function loadRegnskab(memberNavn) {
   const til    = document.getElementById('rsk-til')?.value;
   const carId  = document.getElementById('rsk-car')?.value;
 
+  // Husstand: find alle navne i samme husstand som den valgte bruger
+  const myKey = householdKeyForName(memberNavn);
+  let householdNames = (window.membersCache || [])
+    .filter(m => householdKeyForName(m.navn) === myKey)
+    .map(m => m.navn);
+  if (!householdNames.includes(memberNavn)) householdNames.push(memberNavn);
+  const isHousehold = householdNames.length > 1;
+
+  // Vis/skjul "kun mine egne ture"-knappen
+  const hhRow  = document.getElementById('rsk-household-row');
+  const hhNote = document.getElementById('rsk-household-note');
+  if (hhRow)  hhRow.classList.toggle('hidden', !isHousehold);
+  const ownOnly = isHousehold && document.getElementById('rsk-own-only')?.checked;
+  if (isHousehold && hhNote) {
+    const others = householdNames.filter(n => n !== memberNavn);
+    hhNote.textContent = ownOnly
+      ? 'Viser kun dine egne ture.'
+      : `Viser hele husstanden: ${householdNames.join(', ')}.`;
+  }
+
+  const queryNames = ownOnly ? [memberNavn] : householdNames;
+  const showUser = isHousehold && !ownOnly;   // vis "Bruger"-kolonne for husstand
+
   // Fetch bookings with delivery data
   let q = db.from('bookings')
     .select('*, cars(id,name,price_km_low,price_km_high,price_km_threshold), deliveries(booking_id, km_driven, end_km, start_km, duration_quarters, comments)')
-    .eq('user_name', memberNavn)
+    .in('user_name', queryNames)
     .order('start_time', { ascending: false });
   if (fra)   q = q.gte('start_time', fra);
   if (til)   q = q.lte('start_time', til + 'T23:59:59');
@@ -2408,9 +2431,11 @@ async function loadRegnskab(memberNavn) {
   const { data: bookings } = await q;
   const carDeliveries = await deliveriesForCars((bookings || []).map(b => b.car_id));
 
+  const headingName = showUser ? householdLabel(myKey, householdNames) : memberNavn;
+
   if (!bookings || bookings.length === 0) {
     document.getElementById('rsk-summary').innerHTML = '';
-    document.getElementById('rsk-list').innerHTML = `<p style="padding:16px;color:var(--muted,#6b7280)">Ingen bookinger fundet for ${memberNavn}${fra||til||carId ? ' med de valgte filtre' : ''}.</p>`;
+    document.getElementById('rsk-list').innerHTML = `<p style="padding:16px;color:var(--muted,#6b7280)">Ingen bookinger fundet for ${escHtml(headingName)}${fra||til||carId ? ' med de valgte filtre' : ''}.</p>`;
     return;
   }
 
@@ -2437,7 +2462,8 @@ async function loadRegnskab(memberNavn) {
 
   const deliveredCount = delivered.length;
   document.getElementById('rsk-summary').innerHTML = `
-    <p style="font-size:15px;font-weight:600;margin-bottom:10px">${memberNavn}</p>
+    <p style="font-size:15px;font-weight:600;margin-bottom:${showUser ? '2' : '10'}px">${showUser ? '🏠 ' : ''}${escHtml(headingName)}</p>
+    ${showUser ? `<p style="font-size:12px;color:var(--muted,#6b7280);margin-bottom:10px">Samlet for husstanden (${householdNames.length} personer). Sæt hak i "Vis kun mine egne ture" for at se dine egne.</p>` : ''}
     <div class="rsk-summary-box">
       <div class="rsk-stat"><span class="rsk-stat-val">${bookings.length}</span><span class="rsk-stat-lbl">bookinger</span></div>
       <div class="rsk-stat"><span class="rsk-stat-val">${deliveredCount}</span><span class="rsk-stat-lbl">afleveret</span></div>
@@ -2459,6 +2485,7 @@ async function loadRegnskab(memberNavn) {
     const noteCell     = b.personal_note ? `<span style="color:var(--muted,#6b7280);font-style:italic">${b.personal_note}</span>` : '';
     const commentsCell = del?.comments ? `<span style="font-size:11px">${del.comments}</span>` : '';
     return `<tr>
+      ${showUser ? `<td style="white-space:nowrap">${escHtml(b.user_name || '')}</td>` : ''}
       <td style="white-space:nowrap">${dateStr}</td>
       <td>${carName || '–'}</td>
       <td style="white-space:nowrap;font-size:11px">${timeStr}</td>
@@ -2474,6 +2501,7 @@ async function loadRegnskab(memberNavn) {
   }).join('');
 
   const thead = `<tr>
+    ${showUser ? '<th>Bruger</th>' : ''}
     <th>Dato</th><th>Bil</th><th>Tid</th><th style="text-align:right">Varighed</th>
     <th style="text-align:right">Km kørt</th><th style="text-align:right">Km-pris</th>
     <th style="text-align:right">Tids-pris</th><th style="text-align:right">I alt</th>
@@ -2481,7 +2509,7 @@ async function loadRegnskab(memberNavn) {
   </tr>`;
 
   const totalRow = `<tr style="background:var(--bg);border-top:2px solid var(--border)">
-    <td colspan="4"><strong>Total (afleverede ture)</strong></td>
+    <td colspan="${showUser ? 5 : 4}"><strong>Total (afleverede ture)</strong></td>
     <td style="text-align:right"><strong>${totalKm.toLocaleString('da-DK')} km</strong></td>
     <td style="text-align:right"><strong>${fmtKr(totalKmCost)}</strong></td>
     <td style="text-align:right"><strong>${fmtKr(totalTimeCost)}</strong></td>
@@ -2514,7 +2542,7 @@ function renderMembers() {
   const esc = s => (s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   let html = '<table class="admin-table"><thead><tr>';
   if (editMode) html += '<th style="width:32px"><input type="checkbox" id="mbr-check-all"></th>';
-  html += '<th>Navn</th><th>Adresse</th><th>Bogruppe</th><th>Telefon</th><th>Kalender-mail</th><th>Aktiv</th><th>PIN</th>';
+  html += '<th>Navn</th><th>Adresse</th><th>Bogruppe</th><th>Husstand</th><th>Telefon</th><th>Kalender-mail</th><th>Aktiv</th><th>PIN</th>';
   if (editMode) html += '<th style="width:60px"></th>';
   html += '</tr></thead><tbody>';
   members.forEach(m => {
@@ -2527,13 +2555,14 @@ function renderMembers() {
       html += `<td><input class="mbr-inp" data-field="navn"     value="${esc(m.navn)}"          style="width:100%"></td>`;
       html += `<td><input class="mbr-inp" data-field="adresse"  value="${esc(m.adresse || '')}"  style="width:100%"></td>`;
       html += `<td><input class="mbr-inp" data-field="bogruppe" value="${esc(m.bogruppe || '')}" style="width:60px"></td>`;
+      html += `<td><input class="mbr-inp" data-field="husstand" value="${esc(m.husstand || '')}" style="width:70px" placeholder="fx 1"></td>`;
       html += `<td><input class="mbr-inp" data-field="telefon"  value="${esc(m.telefon || '')}"  style="width:100%"></td>`;
       html += `<td><input class="mbr-inp" data-field="email"    value="${esc(m.email || '')}"    style="width:100%"></td>`;
       html += `<td style="text-align:center"><input type="checkbox" class="mbr-inp-active" ${m.active ? 'checked' : ''}></td>`;
       html += `<td>${pinCell}</td>`;
       html += `<td><button class="btn-sm mbr-save-btn" data-id="${m.id}">Gem</button></td>`;
     } else {
-      html += `<td>${m.navn}</td><td>${m.adresse || ''}</td><td>${m.bogruppe || ''}</td><td>${m.telefon || ''}</td><td>${m.email || ''}</td><td style="text-align:center">${m.active ? '✓' : '–'}</td><td>${pinCell}</td>`;
+      html += `<td>${m.navn}</td><td>${m.adresse || ''}</td><td>${m.bogruppe || ''}</td><td>${m.husstand ? '🏠 ' + esc(m.husstand) : '<span style="color:var(--muted)">–</span>'}</td><td>${m.telefon || ''}</td><td>${m.email || ''}</td><td style="text-align:center">${m.active ? '✓' : '–'}</td><td>${pinCell}</td>`;
     }
     html += '</tr>';
   });
@@ -2625,16 +2654,29 @@ function initMembersTab() {
     const text = await file.text();
     const sep = text.includes(';') ? ';' : ',';
     let rows = text.trim().split(/\r?\n/).map(r => r.split(sep).map(c => c.trim().replace(/^"|"$/g, '')));
-    // Skip header row if first cell looks like a column name (not a person's phone/name pattern)
-    if (rows.length && isNaN(rows[0][rows[0].length - 1])) rows = rows.slice(1);
-    rows = rows.filter(r => r[0] && r[0].trim());
+    // Header-bevidst kolonnekortlægning: hvis første række indeholder kendte
+    // kolonnenavne, bruges de; ellers falder vi tilbage til positionerne
+    // navn, adresse, bogruppe, telefon (det gamle format uden husstand).
+    let col = { navn: 0, adresse: 1, bogruppe: 2, husstand: -1, telefon: 3 };
+    const header = rows[0] || [];
+    const looksLikeHeader = header.some(c => /^(navn|adresse|bogruppe|husstand|telefon)$/i.test(c));
+    if (looksLikeHeader) {
+      const idx = name => header.findIndex(c => c.trim().toLowerCase() === name);
+      col = { navn: idx('navn'), adresse: idx('adresse'), bogruppe: idx('bogruppe'), husstand: idx('husstand'), telefon: idx('telefon') };
+      rows = rows.slice(1);
+    }
+    const pick = (r, i) => (i >= 0 && r[i] != null ? r[i] : '');
+    rows = rows.filter(r => pick(r, col.navn).trim());
     if (!rows.length) { toast('Ingen brugere fundet i filen', 'error'); return; }
     if (!confirm(`Importér ${rows.length} brugere? Dette sletter alle eksisterende brugere (de flyttes til Skraldespand).`)) return;
     // Move all to trash first
     window.membersCache.forEach(m => addToTrash('member', m, m.navn));
     await db.from('members').delete().neq('id', '00000000-0000-0000-0000-000000000000');
     // Insert new members
-    const newMembers = rows.map(r => ({ navn: r[0] || '', adresse: r[1] || '', bogruppe: r[2] || '', telefon: r[3] || '', active: true })).filter(m => m.navn);
+    const newMembers = rows.map(r => ({
+      navn: pick(r, col.navn), adresse: pick(r, col.adresse), bogruppe: pick(r, col.bogruppe),
+      husstand: pick(r, col.husstand) || null, telefon: pick(r, col.telefon), active: true,
+    })).filter(m => m.navn);
     const { error } = await db.from('members').insert(newMembers);
     if (error) { toast('Fejl ved import: ' + error.message, 'error'); return; }
     await loadMembers();
@@ -2717,6 +2759,40 @@ async function exportDeliveriesPeriod(fmt) {
   }
 }
 
+// =============================================
+// HUSSTANDE
+// Medlemmer med samme (ikke-tomme) husstand afregnes samlet.
+// Tom husstand = medlemmet er sin egen husstand.
+// =============================================
+let adminRegnskabCache = null;   // seneste beregnede husstands-regnskab (til udsendelse)
+function memberByName(navn) {
+  return (window.membersCache || []).find(m => m.navn === navn) || null;
+}
+// Stabil grupperingsnøgle for et brugernavn
+function householdKeyForName(navn) {
+  const m = memberByName(navn);
+  const h = (m?.husstand || '').trim();
+  return h ? 'H:' + h.toLowerCase() : 'N:' + navn;
+}
+// Visningsnavn for en husstand ud fra dens medlemmer
+function householdLabel(key, navne) {
+  if (key.startsWith('H:')) {
+    const h = memberByName(navne[0])?.husstand || key.slice(2);
+    return `Husstand ${h}`;
+  }
+  return navne[0] || '—';
+}
+// Alle mailadresser i en husstand (til udsendelse af regning)
+function householdEmails(navne) {
+  const emails = [];
+  (navne || []).forEach(n => {
+    const m = memberByName(n);
+    const e = (m?.email || '').trim();
+    if (e && !emails.includes(e)) emails.push(e);
+  });
+  return emails;
+}
+
 async function loadAdminRegnskab() {
   const content = document.getElementById('ad-regnskab-content');
   content.innerHTML = '<p style="color:var(--muted)">Beregner...</p>';
@@ -2751,42 +2827,157 @@ async function loadAdminRegnskab() {
     members[user].timeCost += timeCost;
   });
 
-  const rows = Object.entries(members).sort((a, b) => a[0].localeCompare(b[0], 'da'));
+  // Grupér brugere i husstande
+  const households = {};
+  Object.entries(members).forEach(([user, m]) => {
+    const key = householdKeyForName(user);
+    if (!households[key]) households[key] = { navne: [], ture: 0, km: 0, kmCost: 0, timeCost: 0, perUser: {} };
+    const hh = households[key];
+    hh.navne.push(user);
+    hh.perUser[user] = m;
+    hh.ture += m.ture; hh.km += m.km; hh.kmCost += m.kmCost; hh.timeCost += m.timeCost;
+  });
+
+  const hhList = Object.entries(households)
+    .map(([key, hh]) => ({ key, ...hh, label: householdLabel(key, hh.navne) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'da'));
+
   let totTure = 0, totKm = 0, totKmCost = 0, totTimeCost = 0;
-  rows.forEach(([, m]) => { totTure += m.ture; totKm += m.km; totKmCost += m.kmCost; totTimeCost += m.timeCost; });
+  hhList.forEach(hh => { totTure += hh.ture; totKm += hh.km; totKmCost += hh.kmCost; totTimeCost += hh.timeCost; });
+
+  // Gem data til manuel udsendelse
+  adminRegnskabCache = { households: hhList, periodLabel: document.getElementById('ad-regnskab-period')?.selectedOptions[0]?.textContent || 'Alle perioder' };
+
+  const kr = n => fmtKr(n);
+  const memberRow = (user, m) => `<tr>
+    <td style="padding-left:22px">${escHtml(user)}</td>
+    <td style="text-align:right">${m.ture}</td>
+    <td style="text-align:right">${m.km.toLocaleString('da-DK')} km</td>
+    <td style="text-align:right">${kr(m.kmCost)}</td>
+    <td style="text-align:right">${kr(m.timeCost)}</td>
+    <td style="text-align:right">${kr(m.kmCost + m.timeCost)}</td>
+    <td></td>
+  </tr>`;
+
+  const blocks = hhList.map((hh, i) => {
+    const multi = hh.navne.length > 1;
+    const emails = householdEmails(hh.navne);
+    const sendBtn = emails.length
+      ? `<button class="btn-sm btn-primary hh-send-btn" data-hh="${i}">✉ Send regning</button>`
+      : `<span class="muted" style="font-size:11px">Ingen mail registreret</span>`;
+    // Husstands-/overskriftsrække
+    const head = `<tr style="background:var(--bg);border-top:2px solid var(--border2)">
+      <td><strong>🏠 ${escHtml(hh.label)}</strong>${multi ? ` <span class="muted" style="font-size:11px">(${hh.navne.length} personer)</span>` : ''}</td>
+      <td style="text-align:right"><strong>${hh.ture}</strong></td>
+      <td style="text-align:right"><strong>${hh.km.toLocaleString('da-DK')} km</strong></td>
+      <td style="text-align:right"><strong>${kr(hh.kmCost)}</strong></td>
+      <td style="text-align:right"><strong>${kr(hh.timeCost)}</strong></td>
+      <td style="text-align:right"><strong>${kr(hh.kmCost + hh.timeCost)}</strong></td>
+      <td style="text-align:right">${sendBtn}</td>
+    </tr>`;
+    // Vis per-person-linjer kun når husstanden har flere personer
+    const subRows = multi
+      ? hh.navne.sort((a, b) => a.localeCompare(b, 'da')).map(u => memberRow(u, hh.perUser[u])).join('')
+      : '';
+    return head + subRows;
+  }).join('');
 
   content.innerHTML = `
     <table class="admin-table">
       <thead><tr>
-        <th>Bruger</th>
+        <th>Husstand / bruger</th>
         <th style="text-align:right">Ture</th>
         <th style="text-align:right">Km kørt</th>
         <th style="text-align:right">Km-pris</th>
         <th style="text-align:right">Tids-pris</th>
         <th style="text-align:right">Beløb i alt</th>
+        <th style="text-align:right">Udsend</th>
       </tr></thead>
       <tbody>
-        ${rows.map(([user, m]) => `<tr>
-          <td>${user}</td>
-          <td style="text-align:right">${m.ture}</td>
-          <td style="text-align:right">${m.km.toLocaleString('da-DK')} km</td>
-          <td style="text-align:right">${fmtKr(m.kmCost)}</td>
-          <td style="text-align:right">${fmtKr(m.timeCost)}</td>
-          <td style="text-align:right;font-weight:600">${fmtKr(m.kmCost + m.timeCost)}</td>
-        </tr>`).join('')}
-        <tr style="background:var(--bg);border-top:2px solid var(--border)">
+        ${blocks}
+        <tr style="background:var(--border);border-top:2px solid var(--border2)">
           <td><strong>I alt</strong></td>
           <td style="text-align:right"><strong>${totTure}</strong></td>
           <td style="text-align:right"><strong>${totKm.toLocaleString('da-DK')} km</strong></td>
-          <td style="text-align:right"><strong>${fmtKr(totKmCost)}</strong></td>
-          <td style="text-align:right"><strong>${fmtKr(totTimeCost)}</strong></td>
-          <td style="text-align:right"><strong>${fmtKr(totKmCost + totTimeCost)}</strong></td>
+          <td style="text-align:right"><strong>${kr(totKmCost)}</strong></td>
+          <td style="text-align:right"><strong>${kr(totTimeCost)}</strong></td>
+          <td style="text-align:right"><strong>${kr(totKmCost + totTimeCost)}</strong></td>
+          <td></td>
         </tr>
       </tbody>
     </table>
     <p style="font-size:11px;color:var(--muted);margin-top:8px">
-      ${priceFootnote()}
+      En husstand samler alle medlemmer med samme husstands-mærkat (sættes under Brugere). Regningen sendes til alle husstandens mailadresser. ${priceFootnote()}
     </p>`;
+
+  content.querySelectorAll('.hh-send-btn').forEach(btn => {
+    btn.addEventListener('click', () => sendHouseholdStatement(Number(btn.dataset.hh), btn));
+  });
+}
+
+// Byg og send regnskab til én husstand (manuel udsendelse)
+async function sendHouseholdStatement(index, btn) {
+  const cache = adminRegnskabCache;
+  const hh = cache?.households?.[index];
+  if (!hh) { toast('Beregn regnskabet igen, før du sender', 'info'); return; }
+  const emails = householdEmails(hh.navne);
+  if (!emails.length) { toast('Ingen mailadresser i husstanden', 'error'); return; }
+
+  const periodLabel = cache.periodLabel || 'Alle perioder';
+  const club = getSetting('club_name') || 'Delebilsklub';
+  const total = hh.kmCost + hh.timeCost;
+  if (!confirm(`Send regnskab for ${hh.label} (${periodLabel}) til:\n${emails.join('\n')}\n\nBeløb i alt: ${fmtKr(total)}?`)) return;
+
+  const kr = n => fmtKr(n);
+  const lineRows = hh.navne.sort((a, b) => a.localeCompare(b, 'da')).map(u => {
+    const m = hh.perUser[u];
+    return `<tr>
+      <td style="padding:6px 10px;border-bottom:1px solid #e5e7eb">${escHtml(u)}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;text-align:right">${m.ture}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;text-align:right">${m.km.toLocaleString('da-DK')} km</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;text-align:right">${kr(m.kmCost + m.timeCost)}</td>
+    </tr>`;
+  }).join('');
+  const html = `
+    <div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:560px">
+      <h2 style="margin:0 0 4px">${escHtml(club)} — regnskab</h2>
+      <p style="color:#6b7280;margin:0 0 16px">${escHtml(hh.label)} · ${escHtml(periodLabel)}</p>
+      <table style="border-collapse:collapse;width:100%;font-size:14px">
+        <thead><tr style="background:#f3f4f6">
+          <th style="padding:6px 10px;text-align:left">Bruger</th>
+          <th style="padding:6px 10px;text-align:right">Ture</th>
+          <th style="padding:6px 10px;text-align:right">Km</th>
+          <th style="padding:6px 10px;text-align:right">Beløb</th>
+        </tr></thead>
+        <tbody>${lineRows}</tbody>
+        <tfoot><tr style="background:#f3f4f6;font-weight:700">
+          <td style="padding:8px 10px">I alt</td>
+          <td style="padding:8px 10px;text-align:right">${hh.ture}</td>
+          <td style="padding:8px 10px;text-align:right">${hh.km.toLocaleString('da-DK')} km</td>
+          <td style="padding:8px 10px;text-align:right">${kr(total)}</td>
+        </tr></tfoot>
+      </table>
+      <p style="color:#6b7280;font-size:12px;margin-top:16px">Beløbet dækker km-pris og tids-pris for husstandens ture i perioden. Spørgsmål rettes til bilklubben.</p>
+    </div>`;
+  const text = `${club} — regnskab\n${hh.label} · ${periodLabel}\n\n` +
+    hh.navne.map(u => { const m = hh.perUser[u]; return `${u}: ${m.ture} ture, ${m.km} km, ${fmtKr(m.kmCost + m.timeCost)}`; }).join('\n') +
+    `\n\nI alt: ${fmtKr(total)}`;
+
+  btn.disabled = true; const prev = btn.textContent; btn.textContent = 'Sender…';
+  try {
+    const res = await fetch('/api/account-statement', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to: emails, subject: `${club} — regnskab (${periodLabel})`, html, text }),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(payload.error || 'Kunne ikke sende');
+    toast(`Regnskab sendt til ${hh.label} (${emails.length} modtager${emails.length > 1 ? 'e' : ''})`, 'success');
+  } catch (err) {
+    toast('Fejl: ' + (err.message || 'Kunne ikke sende'), 'error');
+  } finally {
+    btn.disabled = false; btn.textContent = prev;
+  }
 }
 
 // =============================================
@@ -3572,6 +3763,7 @@ document.getElementById('rsk-member')?.addEventListener('change', () => {
 document.getElementById('rsk-fra')?.addEventListener('change', () => loadRegnskab(rskCurrentNavn()));
 document.getElementById('rsk-til')?.addEventListener('change', () => loadRegnskab(rskCurrentNavn()));
 document.getElementById('rsk-car')?.addEventListener('change', () => loadRegnskab(rskCurrentNavn()));
+document.getElementById('rsk-own-only')?.addEventListener('change', () => loadRegnskab(rskCurrentNavn()));
 
 // Logo: enkelt klik → kalender; 5 hurtige klik → admin
 (function () {

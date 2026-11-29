@@ -304,9 +304,74 @@ async function loadServerSmtp() {
   };
 }
 
+async function handleStatement(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Kun POST' }));
+    return;
+  }
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
+  catch {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Ugyldig forespørgsel' }));
+    return;
+  }
+  let smtp;
+  try { smtp = await loadServerSmtp(); }
+  catch (err) {
+    res.writeHead(502, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: err.message || 'Kunne ikke læse SMTP' }));
+    return;
+  }
+  if (!smtp) smtp = body.smtp || {};
+  const from = String(smtp.from || '').trim();
+  const recipients = (Array.isArray(body.to) ? body.to : [body.to])
+    .map(x => String(x || '').trim()).filter(x => validEmail(x));
+  const subject = String(body.subject || 'Regnskab').slice(0, 200);
+  const text = String(body.text || '');
+  const html = String(body.html || '');
+  if (!validEmail(from)) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Afsender mangler. Udfyld SMTP under Indstillinger.' }));
+    return;
+  }
+  if (!recipients.length) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Ingen gyldige modtagere.' }));
+    return;
+  }
+  if (!smtp.host) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'SMTP er ikke udfyldt under Indstillinger.' }));
+    return;
+  }
+  try {
+    // Send individuelt, så modtagere ikke ser hinandens adresser
+    for (const to of recipients) {
+      const raw = buildMessage({ from, to, subject, text, html });
+      await sendSmtp({
+        host: smtp.host, port: Number(smtp.port) || 587,
+        user: smtp.user || '', pass: String(smtp.pass || '').replace(/\s+/g, ''),
+        from, to, raw,
+      });
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, sent: recipients.length }));
+  } catch (err) {
+    res.writeHead(502, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: err.message || 'Kunne ikke sende mail' }));
+  }
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
   const pathName = url.pathname;
+  if (pathName === '/api/account-statement' || pathName === '/account-statement') {
+    return handleStatement(req, res);
+  }
   if (pathName !== '/api/calendar-invite' && pathName !== '/calendar-invite') {
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Ikke fundet' }));

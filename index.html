@@ -321,6 +321,10 @@
           <div class="help-tip" style="margin-top:8px">
             Din <strong>Personlige note</strong> fra bookingen (fx "Erhvervskørsel") vises i den sidste kolonne — kun synlig for dig.
           </div>
+          <div class="help-tip" style="margin-top:8px">
+            <span class="help-tip-icon">🏠</span>
+            Hører du til en <strong>husstand</strong> (sættes af en administrator), viser Mit regnskab som udgangspunkt <strong>hele husstandens</strong> ture samlet, og regningen afregnes for husstanden under ét. Sæt hak i <strong>"Vis kun mine egne ture"</strong> for kun at se dit eget forbrug.
+          </div>
         </div>
 
         <!-- BILER -->
@@ -756,6 +760,12 @@
           <select id="rsk-car">
             <option value="">Alle biler</option>
           </select>
+        </div>
+        <div id="rsk-household-row" class="hidden" style="margin:6px 0 2px">
+          <label class="disp-check" style="font-size:13px">
+            <input type="checkbox" id="rsk-own-only"> Vis kun mine egne ture
+          </label>
+          <div class="field-note" id="rsk-household-note"></div>
         </div>
         <div id="rsk-summary"></div>
         <div id="rsk-list"></div>
@@ -1451,6 +1461,6 @@
 
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="app.js?v=20261031-4"></script>
+  <script src="app.js?v=20261129-1"></script>
 </body>
 </html>
