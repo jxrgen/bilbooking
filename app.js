@@ -2540,12 +2540,31 @@ function renderMembers() {
   }
   const editMode = state.editMode && state.editMode['brugere'];
   const esc = s => (s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+  // Sortering efter kolonne (klik på overskrift skifter kolonne/retning)
+  const SORT = state.memberSort || (state.memberSort = { col: 'navn', dir: 1 });
+  const sortVal = (m, col) => {
+    if (col === 'active') return m.active === false ? 0 : 1;
+    if (col === 'pin')    return m.pin_code ? 1 : 0;
+    return (m[col] || '').toString().trim();
+  };
+  const sorted = [...members].sort((a, b) => {
+    const va = sortVal(a, SORT.col), vb = sortVal(b, SORT.col);
+    if (typeof va === 'number' || typeof vb === 'number') return (Number(va) - Number(vb)) * SORT.dir;
+    if (!va && vb) return 1;          // tomme felter sorteres altid nederst
+    if (va && !vb) return -1;
+    if (!va && !vb) return 0;
+    return va.localeCompare(vb, 'da', { numeric: true, sensitivity: 'base' }) * SORT.dir;
+  });
+  const arrow = c => SORT.col === c ? (SORT.dir === 1 ? ' ▲' : ' ▼') : '';
+  const th = (c, label) => `<th class="mbr-sort" data-sort="${c}" style="cursor:pointer;user-select:none;white-space:nowrap">${label}${arrow(c)}</th>`;
+
   let html = '<table class="admin-table"><thead><tr>';
   if (editMode) html += '<th style="width:32px"><input type="checkbox" id="mbr-check-all"></th>';
-  html += '<th>Navn</th><th>Adresse</th><th>Bogruppe</th><th>Husstand</th><th>Telefon</th><th>Kalender-mail</th><th>Aktiv</th><th>PIN</th>';
+  html += th('navn','Navn') + th('adresse','Adresse') + th('bogruppe','Bogruppe') + th('husstand','Husstand') + th('telefon','Telefon') + th('email','Kalender-mail') + th('active','Aktiv') + th('pin','PIN');
   if (editMode) html += '<th style="width:60px"></th>';
   html += '</tr></thead><tbody>';
-  members.forEach(m => {
+  sorted.forEach(m => {
     const pinCell = m.pin_code
       ? `<span style="color:var(--success);font-size:12px">✓ Sat</span> <button class="btn-sm btn-danger mbr-pin-del-btn" data-id="${m.id}" data-navn="${esc(m.navn)}" style="font-size:10px;padding:1px 5px;margin-left:4px">Slet</button>`
       : '<span style="color:var(--muted)">–</span>';
@@ -2555,7 +2574,7 @@ function renderMembers() {
       html += `<td><input class="mbr-inp" data-field="navn"     value="${esc(m.navn)}"          style="width:100%"></td>`;
       html += `<td><input class="mbr-inp" data-field="adresse"  value="${esc(m.adresse || '')}"  style="width:100%"></td>`;
       html += `<td><input class="mbr-inp" data-field="bogruppe" value="${esc(m.bogruppe || '')}" style="width:60px"></td>`;
-      html += `<td><input class="mbr-inp" data-field="husstand" value="${esc(m.husstand || '')}" style="width:70px" placeholder="fx 1"></td>`;
+      html += `<td><input class="mbr-inp" data-field="husstand" value="${esc(m.husstand || '')}" style="width:70px"></td>`;
       html += `<td><input class="mbr-inp" data-field="telefon"  value="${esc(m.telefon || '')}"  style="width:100%"></td>`;
       html += `<td><input class="mbr-inp" data-field="email"    value="${esc(m.email || '')}"    style="width:100%"></td>`;
       html += `<td style="text-align:center"><input type="checkbox" class="mbr-inp-active" ${m.active ? 'checked' : ''}></td>`;
@@ -2568,6 +2587,16 @@ function renderMembers() {
   });
   html += '</tbody></table>';
   wrap.innerHTML = html;
+
+  // Sorterbare kolonneoverskrifter
+  wrap.querySelectorAll('.mbr-sort').forEach(thEl => {
+    thEl.addEventListener('click', () => {
+      const c = thEl.dataset.sort;
+      if (SORT.col === c) SORT.dir = -SORT.dir;
+      else { SORT.col = c; SORT.dir = 1; }
+      renderMembers();
+    });
+  });
 
   if (editMode) {
     document.getElementById('mbr-check-all')?.addEventListener('change', e => {
