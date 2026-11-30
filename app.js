@@ -651,9 +651,11 @@ async function updateBooking(bookingId, data) {
     throw new Error('Bilen er allerede booket i dette tidsrum.');
 
   const { error } = await db.from('bookings').update({
+    car_id: data.car_id,
     user_name: data.user_name, phone: data.phone,
     expected_km: data.expected_km, start_km: data.start_km,
     start_time: data.start_time, end_time: data.end_time, notes: data.notes,
+    personal_note: data.personal_note ?? null,
   }).eq('id', bookingId);
   if (error) throw error;
 
